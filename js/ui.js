@@ -9,16 +9,45 @@
 
   // ---------- state & saving ----------
   function load() {
-    try { var raw = params.get('fresh') === '1' ? null : localStorage.getItem(SAVE_KEY); if (raw) { var s = D.deserialize(raw); if (s) return s; } } catch (e) {}
+    var loaded = null;
+    if (params.get('fresh') !== '1') [SAVE_KEY, SAVE_KEY + '-prev'].forEach(function (k) {
+      if (loaded) return;
+      try { var raw = localStorage.getItem(k); if (raw) { var s = D.deserialize(raw); if (s) loaded = s; } } catch (e) {}
+    });
+    if (loaded) return loaded;
     return D.newState(+(params.get('seed')) || (Date.now() % 1e9));
   }
   var S = load();
   if (DEV) { S.coins = Math.max(S.coins, 1e9); S.unlocked = [true, true, true, true, true]; }
   if (params.has('world')) { var pw = +params.get('world'); if (S.unlocked[pw]) S.world = pw; }
   var NOSAVE = DEV || params.get('fresh') === '1';
-  function save() { if (NOSAVE) return; try { localStorage.setItem(SAVE_KEY, D.serialize(S)); } catch (e) {} }
+  var lastPrev = 0, saveWarned = false;
+  function save() {
+    if (NOSAVE) return;
+    try {
+      var now = Date.now();
+      if (now - lastPrev > 60000) { // keep the last good save a minute behind, in case the newest one is damaged
+        lastPrev = now;
+        var old = localStorage.getItem(SAVE_KEY); if (old) localStorage.setItem(SAVE_KEY + '-prev', old);
+      }
+      localStorage.setItem(SAVE_KEY, D.serialize(S));
+    } catch (e) {
+      if (!saveWarned) { saveWarned = true; try { toast("Couldn't save the game: storage is full or blocked. Use Grown-ups → Backup.", 6000); } catch (e2) {} }
+    }
+  }
   setInterval(save, 5000);
   window.addEventListener('pagehide', save);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') save(); });
+
+  // calm effects: no shake, flash or pulsing. Auto follows the device's reduced-motion setting.
+  var RM = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null, calmOn = null;
+  function applyCalm() {
+    var on = S.calm == null ? !!(RM && RM.matches) : !!S.calm;
+    if (on === calmOn) return; calmOn = on;
+    document.body.classList.toggle('calm', on);
+    try { R.setCalm(on); } catch (e) {}
+  }
+  if (RM && RM.addEventListener) RM.addEventListener('change', applyCalm);
 
   // ---------- helpers ----------
   function $(id) { return document.getElementById(id); }
@@ -126,6 +155,21 @@
     $('app').classList.toggle('panel', wide && showPanel);
     R.setView({ right: wide && showPanel ? $('surface').offsetWidth : 0, sheet: !wide, open: showPanel });
     updateMats();
+    applyCalm();
+    updateNext(plaza);
+  }
+  // the next goal: one small line under the HUD, refreshed twice a second, hidden under a menu or the chest puzzle
+  var nextT = 0, nextKey = '';
+  function updateNext(plaza) {
+    var el = $('hNext'), now = performance.now();
+    var covered = !!(S.mode === 'dig' && S.run && S.run.lock) || (plaza && (menuOpen || !!station)) || splash || !(S.mode === 'dig' || plaza);
+    if (covered) { el.style.display = 'none'; nextKey = ''; return; }
+    if (now - nextT < 500 && nextKey) return; nextT = now;
+    var g = null; try { g = D.nextGoal ? D.nextGoal(S) : null; } catch (e) {}
+    if (!g) { el.style.display = 'none'; nextKey = ''; return; }
+    var k = g.kind + '|' + g.text + '|' + g.icon;
+    if (k !== nextKey) { nextKey = k; el.innerHTML = '<span class="ni">' + esc(g.icon || '') + '</span><span class="nt">' + esc(g.text) + '</span>'; }
+    el.style.display = '';
   }
   var UPIC = { drill: '⛏', speed: '⚡', bag: '🎒', magnet: '🧲', diggers: '👷', staff: '🧑‍🏫', crewDrill: '⛏', crewSpeed: '⚡', splash: '🔨', twin: '⛏' };
   var SPECIAL = ['splash', 'twin']; // one-time stretch tools, set apart at the foot of the upgrades
@@ -136,7 +180,7 @@
       .concat(Object.keys(D.CREW_UPGRADES).map(function (k) { return D.canAfford(S, D.upgradeCost(S, k)) ? 1 : 0; })).join('');
     return [station, S.world, afford, station === 'shop' ? S.coins + ':' + S.mats.join() + ':' + S.matBought.join() + ':' + xferN : S.mats.join(), station === 'museum' ? D.museumIncome(S).toFixed(1) : '', JSON.stringify(S.upgrades), JSON.stringify(S.workers), S.unlocked.join(), S.relics.join(), S.golden ? 'g' + D.WORLDS.map(function (w, wi) { return [0, 1, 2].map(function (c) { return D.goldFound(S, wi, c); }).join(''); }).join() : '',
       S.museum.map(function (m) { return m.pieces.join(); }).join('|'), D.topLayer(D.site(S, S.world)), confirmKind,
-      station === 'helpers' ? D.dayNum(S) + ':' + S.friends.map(function (f) { return [Math.floor(f.xp), f.talk, f.gift, f.told].join(','); }).join('|') : '', S.speak === true, station === 'grown' || station === 'stories' ? [grownOk, delArm, !!pendingLoad, JSON.stringify(S.learn)].join(':') : ''].join(';');
+      station === 'helpers' ? D.dayNum(S) + ':' + S.friends.map(function (f) { return [Math.floor(f.xp), f.talk, f.gift, f.told].join(','); }).join('|') : '', S.speak === true, station === 'grown' || station === 'stories' ? [grownOk, delArm, !!pendingLoad, JSON.stringify(S.learn), S.calm, S.smashHold].join(':') : ''].join(';');
   }
   // a price as chips: coins, then each material needed with a dot in its colour; a chip is dimmed when the player is short of it
   function dot(t) { return '<i class="dot" style="background:' + D.MATS[t].color + '"></i>'; }
@@ -309,7 +353,7 @@
         if (!typedYes()) return;
         var kind = confirmKind; confirmKind = null; lastPanelKey = '';
         if (kind === 'site') { D.resetSite(S, S.world); save(); toast('New dig site ready!', 1600); return; }
-        try { localStorage.removeItem(SAVE_KEY); } catch (e) {}
+        try { localStorage.removeItem(SAVE_KEY); localStorage.removeItem(SAVE_KEY + '-prev'); } catch (e) {}
         S = D.newState(Date.now() % 1e9); NOSAVE = false; setAutoBtn(); toast('Fresh start!', 1600);
       };
       box.appendChild(p); box.appendChild(inp);
@@ -346,6 +390,7 @@
       else if (e.type === 'match') A.sfx('coin');
       else if (e.type === 'miss') A.sfx('no');
       else if (e.type === 'unlocked') { lockWon(); A.sfx('unlock'); }
+      else if (e.type === 'lockBreak') toast('The chest will wait for you.', 2400);
       else if (e.type === 'smashed') { R.shake(0.25); A.sfx('brk'); R.coinBurst(); }
       else if (e.type === 'quizVisitor') A.sfx('doorbell');
       else if (e.type === 'guest') guestArrived(e);
@@ -669,6 +714,13 @@
       box.appendChild(inp); box.appendChild(go); body.appendChild(box);
       return;
     }
+    body.appendChild(el('div', 'xhead', '<b>Calm effects</b>'));
+    body.appendChild(el('p', 'small', 'Stops screen shaking, flashes, confetti and pulsing buttons. Auto follows the device setting.'));
+    body.appendChild(seg(['Auto', 'On', 'Off'], S.calm == null ? 0 : S.calm ? 1 : 2, function (i) { S.calm = i === 0 ? null : i === 1; applyCalm(); }));
+    body.appendChild(el('div', 'xhead', '<b>Smash hold</b>'));
+    body.appendChild(el('p', 'small', 'How long the Smash button must be held. Longer means fewer accidental smashes.'));
+    var HOLDS = [0.5, 1, 1.5, 2], hcur = HOLDS.indexOf(+S.smashHold); if (hcur < 0) hcur = 1;
+    body.appendChild(seg(['0.5 s', '1 s', '1.5 s', '2 s'], hcur, function (i) { S.smashHold = HOLDS[i]; }));
     var l = S.learn, names = (LESS && LESS.skillNames) || {};
     body.appendChild(el('div', 'xhead', '<b>Learning chests</b>'));
     body.appendChild(el('p', 'small', 'How many chests ask a question instead of a puzzle. Smashing a chest still skips it, for a few coins.'));
@@ -980,14 +1032,17 @@
     D.lockTap(S, k); e.preventDefault();
   });
   // Smashing needs a held press (SMASH_HOLD s) so a stray tap on the puzzle never breaks the chest open.
-  var SMASH_HOLD = 1.0, smashT = null;
+  var smashT = null;
   function smashStop() { if (smashT) { clearTimeout(smashT); smashT = null; } $('bSmash').classList.remove('holding'); }
   $('bSmash').addEventListener('pointerdown', function (e) {
     audio(); smashStop(); e.preventDefault();
+    var hold = Math.max(0.5, Math.min(2, +S.smashHold || 1));
+    $('bSmash').style.setProperty('--hold', hold + 's'); void $('bSmash').offsetWidth;
     $('bSmash').classList.add('holding');
-    smashT = setTimeout(function () { smashT = null; $('bSmash').classList.remove('holding'); D.lockSmash(S); }, SMASH_HOLD * 1000);
+    smashT = setTimeout(function () { smashT = null; $('bSmash').classList.remove('holding'); D.lockSmash(S); }, hold * 1000);
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { $('bSmash').addEventListener(ev, smashStop); });
+  $('bBreak').addEventListener('click', function () { audio(); smashStop(); D.lockBreak(S); });
   $('bSmash').addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   // ---------- input ----------

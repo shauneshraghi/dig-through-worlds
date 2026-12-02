@@ -2,6 +2,11 @@
 
 Settled by the user; treat them as decided and do not re-ask. Rebalance against the two-bot playthrough test (see `AGENTS.md`, Commands).
 
+## Comfort and clarity, 2026-12-02
+
+- From a brainstorm the user approved: a bigger pit on portrait phones; a Calm effects setting (follows the device's reduced-motion setting by default) that drops screen shake, lightning flashes and fast confetti; the save keeps a backup copy and warns when it cannot write; a one-line Next goal on the HUD; Smash's hold time is a grown-ups setting; a Take a break button on chest puzzles sets the chest aside with no reward until the rest of the layer is dug.
+- Not taken: re-asking missed questions sooner (it would break the cross-off list above).
+
 ## Learning chests widened to a grade 1 curriculum, 2026-11-26
 
 - Five subjects join the first five, from the grade 1 standards and the usual speech-language and autism goals: grammar (pronouns including I/me, position words, is/was, not), feelings (how others feel from the situation, size of the problem, a reaction that fits, ways to calm down), WH questions about a short scene, order of events (first, next, last, steps of a routine) and word meanings (groups, odd one out, opposites, same meaning, two-meaning words at grade 2). Math adds tens and ones, biggest number, clocks and word problems. Six more social stories. `docs/learning-curriculum.md` maps all of it to the standards and sources.

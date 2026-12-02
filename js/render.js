@@ -16,7 +16,7 @@ var DTWRender = (function () {
   var view = { right: 0, sheet: true };
   var TW = 48, hw = 24, hh = 12, bh = 24, ox = 0, oy = 0;
   var golden = false; // the golden replay: bones in the ground are gold (set from the state each frame)
-  var time = 0, shakeT = 0, parts = [], floaters = [], shocks = [];
+  var calm = false, time = 0, shakeT = 0, parts = [], floaters = [], shocks = [];
   // smoothed camera and miner display state
   var cam = { fx: 3.5, fy: 1, fz: 3.5, zoom: 0.62, anchor: 0.17, init: false };
   var disp = { x: 3, y: 0, z: 3, face: 'e', phase: 0, boost: 0, world: -1, spd: 0, walk: 0, air: 0, land: 0, hit: 0, blink: 2 };
@@ -541,7 +541,7 @@ var DTWRender = (function () {
     // shadow on the floor, smaller while in the air
     var sh = 1 - disp.air * 0.35;
     ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, 0, hw * 0.45 * sh, hh * 0.45 * sh, 0, 0, 7); ctx.fill();
-    if (r && r.stun > 0) ctx.rotate(Math.sin(time * 14) * 0.1); // dazed wobble
+    if (r && r.stun > 0) ctx.rotate(Math.sin(time * (calm ? 4 : 14)) * (calm ? 0.04 : 0.1)); // dazed wobble
     if (S.mode === 'surface' || partyOn) ctx.translate(0, -cheerHop(0));
     ctx.scale(fc.flip ? -scx : scx, scy);
     ctx.drawImage(spr.cv, -spr.fx * p, -spr.fy * p, spr.cv.width * p, spr.cv.height * p);
@@ -1485,7 +1485,7 @@ var DTWRender = (function () {
     }
   }
   // ---- lightning: ui.js calls flash() in time with thunder ----
-  function flash() { flashT = FLASH_LEN; }
+  function flash() { if (!calm) flashT = FLASH_LEN; } // calm mode: no lightning flash
   function flashAmt() { var f = flashT / FLASH_LEN; return f <= 0 ? 0 : f * f * (0.75 + 0.25 * Math.cos(f * 28)); }
 
   // ---- lanterns on posts, with strings of hanging lanterns between them ----
@@ -1815,10 +1815,10 @@ var DTWRender = (function () {
     lifeUpdate(dt, S); critUpdate(dt, S); guestUpdate(dt, S);
     var r = S.run, tg = targets(S);
     partyOn = S.mode === 'dig' && !!(r && r.party);
-    if (partyOn && (confT -= dt) <= 0) { // confetti bursts over the miner and the helpers
-      confT = 0.09;
+    if (partyOn && (confT -= dt) <= 0) { // confetti bursts over the miner and the helpers; calm: a few slow pieces
+      confT = calm ? 0.7 : 0.09;
       var who = [r].concat(r.crew || []), pw = who[Math.floor(Math.random() * who.length)];
-      for (var ci = 0; ci < 3; ci++) parts.push({ x: pw.x + 0.5 + (Math.random() - 0.5) * 0.6, y: pw.y - 0.3, z: pw.z + 0.5 + (Math.random() - 0.5) * 0.6, vx: (Math.random() - 0.5) * 2.5, vy: -2.5 - Math.random() * 2.5, vz: (Math.random() - 0.5) * 2.5, life: 0.9 + Math.random() * 0.5, c: CONFETTI[Math.floor(Math.random() * CONFETTI.length)], s: 0.05 + Math.random() * 0.04 });
+      for (var ci = 0; ci < (calm ? 1 : 3); ci++) parts.push({ x: pw.x + 0.5 + (Math.random() - 0.5) * 0.6, y: pw.y - 0.3, z: pw.z + 0.5 + (Math.random() - 0.5) * 0.6, vx: (Math.random() - 0.5) * (calm ? 0.8 : 2.5), vy: calm ? -1 - Math.random() : -2.5 - Math.random() * 2.5, vz: (Math.random() - 0.5) * (calm ? 0.8 : 2.5), life: (calm ? 1.6 : 0.9) + Math.random() * 0.5, c: CONFETTI[Math.floor(Math.random() * CONFETTI.length)], s: 0.05 + Math.random() * 0.04 });
     }
     if (disp.world !== S.world) { disp.world = S.world; disp.x = tg[0]; disp.y = tg[1]; disp.z = tg[2]; cam.init = false; }
     // a dig started away from the ladder (the Dig! button, Enter) jumps to the ladder top instead of sliding there
@@ -1872,6 +1872,11 @@ var DTWRender = (function () {
     var surf = S.mode === 'surface';
     var fx = 3.5 + (disp.x + 0.5 - 3.5) * 0.5, fz = 3.5 + (disp.z + 0.5 - 3.5) * 0.5, fy = disp.y + 1;
     var zoom = surf ? (view.sheet ? 1.15 : 1.05) : 1, anchor = surf ? (view.sheet && view.open ? 0.2 : 0.5) : 0.3;
+    if (!surf && vh >= vw * 1.25) { // portrait phone: fill the width with the pit, and centre the working layer between the HUD and the bottom buttons
+      var base = Math.min(vw, vh * 1.05) / 9.4;
+      zoom = Math.min(1.5, Math.max(1, vw / 7 / base));
+      anchor = Math.max(0.3, 0.47 - 0.9 * base * zoom / vh);
+    }
     if (surf) { fx = disp.x + 0.5; fz = disp.z + 0.5; fy = 1; } // on the plaza the camera follows the miner
     if (surf && fin && fin.t < fin.dur) { fx = STAR.x0 + 1; fz = STAR.z0 + 1; } // the finale: look at where the Star Tree grows
     var k = cam.init ? Math.min(1, dt * 6) : 1; cam.init = true;
@@ -2195,7 +2200,7 @@ var DTWRender = (function () {
   // a wall torch: bracket, stick and a flickering flame that lights the pit
   function torch(x, y, z, wall, lit) {
     var base = P(x, y + 0.62, z), u = Math.max(1, Math.round(TW / 32));
-    var f = 0.8 + 0.2 * Math.sin(time * 13 + y) * Math.sin(time * 7.3 + y * 2);
+    var f = calm ? 0.9 + 0.05 * Math.sin(time * 1.5 + y) : 0.8 + 0.2 * Math.sin(time * 13 + y) * Math.sin(time * 7.3 + y * 2);
     ctx.fillStyle = '#3a2a1c'; ctx.fillRect(base[0] - 2 * u, base[1] - u, 4 * u, 2 * u);
     ctx.fillStyle = '#7a4f2a'; ctx.fillRect(base[0] - u, base[1] - 9 * u, 2 * u, 9 * u);
     var fy = base[1] - 9 * u, fh = Math.round((5 + 2 * f) * u);
@@ -2327,14 +2332,14 @@ var DTWRender = (function () {
     fin.t += dt;
     while (fin.t >= fin.next && fin.next < fin.dur - 0.9) {
       fin.rockets.push({ x: 0.12 + Math.random() * 0.76, y0: 0.62, y1: 0.08 + Math.random() * 0.32, t: 0, col: FW_COLS[Math.floor(Math.random() * FW_COLS.length)] });
-      fin.next += 0.3 + Math.random() * 0.35;
+      fin.next += calm ? 1.1 + Math.random() * 0.8 : 0.3 + Math.random() * 0.35;
     }
     for (var i = fin.rockets.length - 1; i >= 0; i--) {
       var rk = fin.rockets[i]; rk.t += dt / 0.6;
       if (rk.t >= 1) { // burst
-        var n = 36, c2 = FW_COLS[Math.floor(Math.random() * FW_COLS.length)];
+        var n = calm ? 18 : 36, c2 = FW_COLS[Math.floor(Math.random() * FW_COLS.length)];
         for (var j = 0; j < n; j++) { var a = j / n * 6.2832 + Math.random() * 0.2, sp = 1.4 + Math.random() * 1.6; fin.sparks.push({ x: rk.x, y: rk.y1, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.1 + Math.random() * 0.5, max: 1.5, col: j % 4 ? rk.col : c2 }); }
-        fin.flash = fin.flash || []; fin.flash.push({ x: rk.x, y: rk.y1, col: rk.col, life: 0.35 });
+        if (!calm) { fin.flash = fin.flash || []; fin.flash.push({ x: rk.x, y: rk.y1, col: rk.col, life: 0.35 }); }
         fin.rockets.splice(i, 1);
       }
     }
@@ -2455,7 +2460,7 @@ var DTWRender = (function () {
     celebrate: celebrate, quizCheer: function () { quizCheerT = 1.6; }, roomChest: roomChest, finale: finale, finaleTime: function () { return fin ? fin.t : -1; },
     flash: flash, guestIcon: guestIcon,
     say: say, helperShown: function (k) { return !!talkAt[k] && time - talkAt[k].t < 0.25; },
-    spawnBreak: spawnBreak, floatText: floatText, coinBurst: function () { burstT = 0.8; }, spawnFind: spawnFind, shake: function (t) { shakeT = Math.max(shakeT, t); },
+    spawnBreak: spawnBreak, floatText: floatText, coinBurst: function () { burstT = 0.8; }, spawnFind: spawnFind, shake: function (t) { if (!calm) shakeT = Math.max(shakeT, t); }, setCalm: function (on) { calm = !!on; if (calm) { shakeT = 0; flashT = 0; } },
     swingKick: function () { disp.boost = 1; },
     critterAt: critterAt, critterPuff: critterPuff,
     // the point on the ground (y = 1) under a pointer, in plaza cells

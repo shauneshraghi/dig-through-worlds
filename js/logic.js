@@ -225,12 +225,12 @@ var DTW = (function () {
   // (each once a day) and relic parties; at PERK_LEVEL hearts a friend's perk works on every dig they are part of.
   // fav is the material tier they like as a gift.
   var FRIENDS = [
-    { key: 'baron', world: 0, perk: 'strong',    fav: 2 },
-    { key: 'hale',  world: 0, perk: 'cheer',     fav: 1, needs: 0 },
-    { key: 'jon',   world: 1, perk: 'breath',    fav: 4 },
-    { key: 'wren',  world: 2, perk: 'trapsense', fav: 3 },
-    { key: 'nova',  world: 3, perk: 'reach',     fav: 2 },
-    { key: 'grog',  world: 4, perk: 'bones',     fav: 0 }
+    { key: 'baron', name: 'Baron', world: 0, perk: 'strong',    fav: 2 },
+    { key: 'hale', name: 'Hale',  world: 0, perk: 'cheer',     fav: 1, needs: 0 },
+    { key: 'jon', name: 'Jon',   world: 1, perk: 'breath',    fav: 4 },
+    { key: 'wren', name: 'Wren',  world: 2, perk: 'trapsense', fav: 3 },
+    { key: 'nova', name: 'Nova',  world: 3, perk: 'reach',     fav: 2 },
+    { key: 'grog', name: 'Grog',  world: 4, perk: 'bones',     fav: 0 }
   ];
   var HEARTS = [0, 10, 30, 60, 100]; // xp for each heart level, 0-4
   var PERK_LEVEL = 2, PIP_LEVEL = 2;
@@ -241,6 +241,7 @@ var DTW = (function () {
   var O2_MAX = 75;
   var ORE_P = 0.11; // chance that a ground block holds ore
   var WALK = 6;      // cells per second the miner walks between blocks
+  var LATER_WAIT = 4; // seconds a chest set aside with lockBreak is left alone
   var MANUAL_HOLD = 1.5; // seconds auto-walk waits after the player steers
   var HELPER_RATE = 1.6; // swings per second of each hired digger, on its own block
   var PICKUP_BASE = 0.75, PICKUP_PER_MAGNET = 1, MAG_SPEED = 7, MAG_STOP = 0.4, FLOOR_Y = 0.75; // loot: pick-up reach in cells, magnet pull speed (cells/s), resting height in its cell
@@ -794,7 +795,7 @@ var DTW = (function () {
       upgrades: { drill: 0, speed: 0, bag: 0, magnet: 0, splash: 0, twin: 0, crewDrill: 0, crewSpeed: 0 }, workers: { diggers: 0, staff: 0 }, pile: 0, mats: emptyMats(), matBought: emptyMats(),
       museum: WORLDS.map(function () { return { pieces: emptyPieces(), gold: emptyPieces() }; }), golden: false, quiz: null, quizT: 0, guest: null, guestT: 0, guestN: 0,
       sites: [null, null, null, null, null], world: 0, mode: 'surface', run: null, events: [], hub: hubHome(), auto: true, carry: [],
-      stats: { trapsSprung: 0, timePlayed: 0, digs: 0 }, friends: newFriends(), speak: false, learn: newLearn()
+      stats: { trapsSprung: 0, timePlayed: 0, digs: 0 }, friends: newFriends(), speak: false, learn: newLearn(), calm: null, smashHold: 1
     };
     return s;
   }
@@ -981,6 +982,7 @@ var DTW = (function () {
   // ---------- chest locks ----------
   function openLock(s, i) {
     var r = s.run, w = s.world, last = LOCK_KINDS.indexOf(r.lastLock), kind = forceKind, nk = LOCK_KINDS.length;
+    if (r.later) delete r.later[i];
     var subj = null;
     if (kind === 'learn' || (!kind && LEARN_MIX[learnOf(s).mix] > 0 && learnSubjects(s).length && rand(s) < LEARN_MIX[learnOf(s).mix])) {
       subj = learnSubject(s); kind = subj ? 'learn' : null;
@@ -1265,6 +1267,18 @@ var DTW = (function () {
     if (!L) return false;
     s.run.lock = null; breakTile(s, L.i, null, true);
     emit(s, { type: 'smashed', i: L.i });
+    return true;
+  }
+  // "I need a break": close the open puzzle with no reward and leave the chest in the ground. The chest goes in run.later
+  // (cell -> seconds before it may be targeted again, LATER_WAIT at first); auto-mining takes every other block first and
+  // goes back to the chest only when it is the last block of the layer and the wait is over. Steering or tapping onto it
+  // opens a fresh puzzle at once. Helpers never touch chests.
+  function lockBreak(s) {
+    var r = s.mode === 'dig' && s.run, L = r && r.lock;
+    if (!L) return false;
+    r.lock = null; (r.later || (r.later = {}))[L.i] = LATER_WAIT;
+    r.target = -1; r.state = 'idle'; r.taps = 0; r.path = null; r.goal = -1; r.steer = 0; r.manual = 0;
+    emit(s, { type: 'lockBreak', i: L.i });
     return true;
   }
   // ---------- learning chests and stories ----------
@@ -1730,8 +1744,11 @@ var DTW = (function () {
   // the nearest loot in the miner's layer that it can walk to over open cells: the steps to its cell
   // auto-mining's next block: the nearest one no helper is on, else the nearest of all
   function autoPath(s, g, y, crewT) {
-    var r = s.run;
-    return findNearest(g, r.x, y, r.z, function (i) { return !crewT[i] && canDig(s, g, i); }) || findNearest(g, r.x, y, r.z, function (i) { return canDig(s, g, i); });
+    var r = s.run, later = r.later || {}, rest = false, i;
+    for (i = y * NN; i < (y + 1) * NN; i++) if (diggable(g.t[i]) && later[i] == null) { rest = true; break; }
+    // a set-aside chest is passed over while anything else is left in the layer, and for its wait
+    function ok(i) { return canDig(s, g, i) && !(later[i] != null && (later[i] > 0 || rest)); }
+    return findNearest(g, r.x, y, r.z, function (i) { return !crewT[i] && ok(i); }) || findNearest(g, r.x, y, r.z, ok);
   }
   function lootPath(s) {
     var r = s.run, g = r.grid, y = r.y, want = {}, any = false;
@@ -2030,6 +2047,7 @@ var DTW = (function () {
   function stepDig(s, dt) {
     var r = s.run, g = r.grid, w = s.world, rule = WORLDS[w].rule;
     var hit = {}, layers = DEPTH + 2;
+    if (r.later) for (var li in r.later) r.later[li] = Math.max(0, r.later[li] - dt);
     if (r.lock) { tickLock(r.lock, dt); r.target = -1; r.state = 'idle'; r.taps = 0; return; } // the dig waits while a chest lock is open
     if (rule === 'oxygen' && r.y > 0) {
       r.oxygen -= dt;
@@ -2183,24 +2201,69 @@ var DTW = (function () {
     else if (s.mode === 'up') { s.run.elevT -= dt; if (s.run.elevT <= 0) { s.mode = 'surface'; bank(s); } }
   }
 
+  // One short "what to do next" for the HUD: { kind, text, icon } or null. Read-only (no s.rng). The first match wins:
+  //  1 museum  a bone is being carried
+  //  2 world   an unlocked world has never been dug (lowest first)
+  //  3 friend  the next friend may join and the price is in hand
+  //  4 shop    an upgrade is in hand: Drill, Speed, Bag, Magnet, then Splash/Twin, then the helpers' tools (once one is hired)
+  //  5 bone    the current world's creature with the fewest missing pieces (lowest index on a tie)
+  //  6 relic   the current world's relic is not home yet
+  // Text is at most 30 characters.
+  function nextGoal(s) {
+    var k, w = s.world, wd = WORLDS[w];
+    if (s.carry && s.carry.length) return { kind: 'museum', text: 'Take the bone to the museum', icon: '🦴' };
+    for (k = 0; k < WORLDS.length; k++) if (k !== w && s.unlocked[k] && !s.sites[k]) return { kind: 'world', text: 'Open ' + WORLDS[k].name, icon: '🌍' };
+    if (s.workers.diggers < maxDiggers(s) && canAfford(s, hireCost(s, 'diggers'))) return { kind: 'friend', text: 'Ask ' + FRIENDS[s.workers.diggers].name + ' to join', icon: '🤝' };
+    var keys = Object.keys(UPGRADES);
+    if (s.workers.diggers > 0) keys = keys.concat(Object.keys(CREW_UPGRADES));
+    for (k = 0; k < keys.length; k++) {
+      var c = upgradeCost(s, keys[k]);
+      if (upgradeAvailable(s, keys[k]) && isFinite(c.coins) && canAfford(s, c)) return { kind: 'shop', text: 'Buy ' + (UPGRADES[keys[k]] || CREW_UPGRADES[keys[k]]).name, icon: '🛒' };
+    }
+    var best = -1, miss = PIECES + 1;
+    for (k = 0; k < CREATURES; k++) { var m = PIECES - piecesFound(s, w, k); if (m > 0 && m < miss) { miss = m; best = k; } }
+    if (best >= 0) {
+      var nm = wd.creatures[best].name, n = miss === 1 ? '1 bone' : miss + ' bones', t = n + ' to finish ' + nm;
+      return { kind: 'bone', text: t.length <= 30 ? t : n + ' for ' + nm, icon: '🦴' };
+    }
+    if (!s.relics[w]) return { kind: 'relic', text: 'Find the ' + wd.relic.name, icon: '💎' };
+    return null;
+  }
+
   function serialize(s) {
     var digging = s.run && s.mode !== 'surface', left = [];
     var bag = digging ? s.run.bag.concat(s.run.loot.filter(function (l) { if (lootWaits(s, l)) { left.push(l.item); return false; } return true; }).map(function (l) { return l.item; })) : [];
     return JSON.stringify({
-      v: 7, learn: learnOf(s), friends: friendList(s), speak: s.speak === true, golden: !!s.golden, auto: s.auto !== false, carry: s.carry, pile: (s.pile || 0) + (s.pileHold || 0), seed: s.seed, rng: s.rng, coins: s.coins, mats: s.mats, unlocked: s.unlocked, relics: s.relics, upgrades: s.upgrades,
+      v: 8, calm: s.calm === true || s.calm === false ? s.calm : null, smashHold: clampHold(s.smashHold), learn: learnOf(s), friends: friendList(s), speak: s.speak === true, golden: !!s.golden, auto: s.auto !== false, carry: s.carry, pile: (s.pile || 0) + (s.pileHold || 0), seed: s.seed, rng: s.rng, coins: s.coins, mats: s.mats, unlocked: s.unlocked, relics: s.relics, upgrades: s.upgrades,
       workers: s.workers, museum: s.museum, world: s.world, stats: s.stats, bag: bag,
       sites: s.sites.map(function (g) { return g && { t: Array.from(g.t), v: Array.from(g.v), deepest: g.deepest, deepestX: g.deepestX, deepestZ: g.deepestZ, gen: g.gen || 0,
         bones: (g.bones || []).concat(digging && s.run.grid === g ? left : []) }; })
     });
   }
+  // smashHold: seconds the Smash button must be held (0.5 to 2, default 1)
+  function clampHold(x) { return typeof x === 'number' && isFinite(x) ? Math.min(2, Math.max(0.5, x)) : 1; }
+  // a parsed save that cannot be loaded without breaking the game
+  function badSave(o) {
+    var isArr = Array.isArray, n = WORLDS.length;
+    if (!isArr(o.sites) || o.sites.length !== n) return true;
+    if (o.unlocked != null && (!isArr(o.unlocked) || o.unlocked.length !== n)) return true;
+    if (o.relics != null && (!isArr(o.relics) || o.relics.length !== n)) return true;
+    if (o.museum != null && (!isArr(o.museum) || o.museum.length !== n)) return true;
+    if (o.coins != null && (typeof o.coins !== 'number' || !isFinite(o.coins))) return true;
+    if (o.world != null && !(o.world === (o.world | 0) && o.world >= 0 && o.world < n)) return true;
+    if (o.upgrades != null && (typeof o.upgrades !== 'object' || isArr(o.upgrades))) return true;
+    if (o.workers != null && (typeof o.workers !== 'object' || isArr(o.workers))) return true;
+    return false;
+  }
   function deserialize(str) {
     try {
       var o = JSON.parse(str);
-      if (!o || [1, 2, 3, 4, 5, 6, 7].indexOf(o.v) < 0) return null;
+      if (!o || [1, 2, 3, 4, 5, 6, 7, 8].indexOf(o.v) < 0 || typeof o !== 'object' || badSave(o)) return null;
       var s = newState(o.seed);
       ['rng', 'coins', 'unlocked', 'relics', 'upgrades', 'workers', 'museum', 'world', 'stats', 'auto', 'carry', 'pile', 'mats', 'golden', 'speak'].forEach(function (k) { if (o[k] != null) s[k] = o[k]; });
       if (!Array.isArray(s.mats) || s.mats.length !== 5) s.mats = emptyMats();
       s.learn = loadLearn(o.learn);
+      s.calm = o.calm === true || o.calm === false ? o.calm : null; s.smashHold = clampHold(o.smashHold);
       s.friends = newFriends();
       (Array.isArray(o.friends) ? o.friends : []).forEach(function (f, k) {
         if (k < FRIENDS.length && f) s.friends[k] = { xp: +f.xp || 0, talk: f.talk == null ? -1 : f.talk | 0, gift: f.gift == null ? -1 : f.gift | 0, told: f.told | 0 };
@@ -2260,7 +2323,7 @@ var DTW = (function () {
     _learnPick: learnPick, _learnDeal: learnDeal, learnLeft: learnLeft, _learnSubject: learnSubject, _mathEval: mathEval, _mathQ: mathQ, _mathId: mathId, _mathFits: mathFits,
     MATS: MATS, MAT_PRICE: MAT_PRICE, GEM: GEM, canAfford: canAfford, sellMat: sellMat, buyMat: buyMat, matBuyPrice: matBuyPrice, bank: bank,
     N: N, W: N, DEPTH: DEPTH, idx: idx, DIRS: DIRS, TILE: TILE, WORLDS: WORLDS, UPGRADES: UPGRADES, WORKERS: WORKERS, CREW_UPGRADES: CREW_UPGRADES, maxDiggers: maxDiggers, crewDamage: crewDamage, crewRate: crewRate, O2_MAX: O2_MAX, WALK: WALK, MANUAL_HOLD: MANUAL_HOLD, AUTO_PACE: AUTO_PACE,
-    genWorld: genWorld, newState: newState, startDig: startDig, step: step, tap: tap, steer: steer, digAt: digAt, lockTap: lockTap, lockSmash: lockSmash, LOCK_LEVELS: LOCK_LEVELS, SIMON_PADS: SIMON_PADS, SIMON_STEP: SIMON_STEP, SIMON_LEAD: SIMON_LEAD, _lockKind: function (k) { forceKind = k; }, setAuto: setAuto, goHome: goHome, HELPER_RATE: HELPER_RATE,
+    genWorld: genWorld, newState: newState, startDig: startDig, step: step, tap: tap, steer: steer, digAt: digAt, lockTap: lockTap, lockSmash: lockSmash, lockBreak: lockBreak, LATER_WAIT: LATER_WAIT, nextGoal: nextGoal, LOCK_LEVELS: LOCK_LEVELS, SIMON_PADS: SIMON_PADS, SIMON_STEP: SIMON_STEP, SIMON_LEAD: SIMON_LEAD, _lockKind: function (k) { forceKind = k; }, setAuto: setAuto, goHome: goHome, HELPER_RATE: HELPER_RATE,
     SLIDE_N: SLIDE_N, SLIDE_K: SLIDE_K, PIPE_N: PIPE_N, PIPE_OUTS: PIPE_OUTS, ICE_N: ICE_N, ICE_ROCKS: ICE_ROCKS, ICE_MIN: ICE_MIN, LOCK_ONE: LOCK_ONE, LOCK_TWO: LOCK_TWO, iceSlide: iceSlide, ODD_ROUNDS: ODD_ROUNDS, ODD_CARDS: ODD_CARDS, ODD_WAIT: ODD_WAIT, PATH_N: PATH_N, PATH_GRID: PATH_GRID, PATH_PREVIEW: PATH_PREVIEW, PATH_RECALL: PATH_RECALL, pipeSides: pipeSides, pipeWet: pipeWet, pipeDone: pipeDone,
     pickupReach: pickupReach, bagCap: bagCap, boneCap: boneCap, minerBones: minerBones, weightFactor: weightFactor, upgradeCost: upgradeCost, upgradeAvailable: upgradeAvailable, SPLASH_FRAC: SPLASH_FRAC, SPLASH_FAR: SPLASH_FAR, PILE_COOLDOWN: PILE_COOLDOWN, PARTY_JUMP: PARTY_JUMP, PARTY_POP: PARTY_POP, PARTY_END: PARTY_END, TWIN_RATE: TWIN_RATE, ORE_STACK: ORE_STACK, DODGE_WINDOW: DODGE_WINDOW, dodge: dodge, buyUpgrade: buyUpgrade, hireCost: hireCost,
     hire: hire, FRIENDS: FRIENDS, HEARTS: HEARTS, PERK: PERK, PERK_LEVEL: PERK_LEVEL, PIP_LEVEL: PIP_LEVEL, FRIEND_DIG: FRIEND_DIG, FRIEND_BONE: FRIEND_BONE, FRIEND_TALK: FRIEND_TALK, FRIEND_GIFT: FRIEND_GIFT, FRIEND_PARTY: FRIEND_PARTY,

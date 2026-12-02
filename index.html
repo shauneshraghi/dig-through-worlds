@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="Dig Worlds">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=60">
+<link rel="stylesheet" href="css/style.css?v=61">
 </head>
 <body>
 <div id="app">
@@ -26,6 +26,7 @@
     <span id="hMats"></span>
     <span class="sp"></span>
     <button class="btn gold" id="bMenu" title="Menu (Esc)" aria-label="Menu"></button>
+    <div id="hNext" aria-live="off"></div>
   </div>
   <div id="stage">
     <canvas id="cv"></canvas>
@@ -37,7 +38,7 @@
       <p id="lockHint">Tap the pins to match the golden key.</p>
       <div id="lockBoard"></div>
       <p class="prize">🔓 Open it for the treasure <b>+ a bonus 💎</b></p>
-      <button class="btn" id="bSmash"><span id="smashFill"></span><span class="lbl">🔨 Hold to smash <small>(only a few coins)</small></span></button>
+      <div class="lockbtns"><button class="btn glass" id="bBreak"><span class="lbl">Take a break</span></button><button class="btn" id="bSmash"><span id="smashFill"></span><span class="lbl">🔨 Hold to smash <small>(only a few coins)</small></span></button></div>
     </div>
     <div id="quiz" role="dialog" aria-label="Museum quiz">
       <div class="qhead"><span class="qmark">?</span><h3 id="quizQ"></h3></div>
@@ -75,14 +76,14 @@
     <button class="btn primary" id="bFast" aria-label="Dig faster"></button>
   </div>
 </div>
-<script src="js/lessons.js?v=60"></script>
-<script src="js/logic.js?v=60"></script>
-<script src="js/post.js?v=60"></script>
-<script src="js/story.js?v=60"></script>
-<script src="js/sprites.js?v=60"></script>
-<script src="js/render.js?v=60"></script>
-<script src="js/audio.js?v=60"></script>
-<script src="js/pwa.js?v=60"></script>
-<script src="js/ui.js?v=60"></script>
+<script src="js/lessons.js?v=61"></script>
+<script src="js/logic.js?v=61"></script>
+<script src="js/post.js?v=61"></script>
+<script src="js/story.js?v=61"></script>
+<script src="js/sprites.js?v=61"></script>
+<script src="js/render.js?v=61"></script>
+<script src="js/audio.js?v=61"></script>
+<script src="js/pwa.js?v=61"></script>
+<script src="js/ui.js?v=61"></script>
 </body>
 </html>
